@@ -1,0 +1,7 @@
+# 额外纳入守护的包（月虹清单之外的补充）
+# 一行一个包名，支持 # 注释
+me.weishu.kernelsu
+com.sevtinge.hyperceiler
+moe.shizuku.privileged.api
+com.byyoung.setting
+com.byyoung.miuisetting
