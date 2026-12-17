@@ -1,6 +1,6 @@
 id=stubguard
 name=StubGuard 空目录守护
-version=v0.2.0
-versionCode=3
+version=v0.2.1
+versionCode=4
 author=xiaoxi-Sam
 description=清理被隐藏应用在 Android/{data,media,obb} 遗留的空 stub 目录。默认 dry-run 24 小时观察，候选集合稳定且全部命中规则后才允许自动清理；只删空目录，绝不碰有内容的目录。
