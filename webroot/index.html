@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>StubGuard</title>
 <style>
-  :root{ --bg:#f6f7fb; --card:#fff; --line:#e6e8f0; --ink:#1b1f2a; --muted:#6b7280; --accent:#4a5b8c; --ok:#2e7d32; --warn:#b26a00; --danger:#c62828; }
+  :root{ --bg:#f6f7fb; --card:#fff; --line:#e6e8f0; --ink:#1b1f2a; --muted:#6b7280; --accent:#4a5b8c; --danger:#c62828; }
   @media (prefers-color-scheme: dark){ :root{ --bg:#12141a; --card:#1a1d26; --line:#2a2f3c; --ink:#e8eaf0; --muted:#98a0b3; --accent:#8fa3d6; } }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,"Noto Sans SC",sans-serif;padding:16px}
@@ -19,17 +19,24 @@
   .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:12px;font-size:14px;font-weight:600}
   button:active{transform:scale(.98)}
-  button.primary{background:var(--accent);color:#fff;border-color:transparent}
-  button.danger{color:var(--danger)}
-  pre{white-space:pre-wrap;word-break:break-all;background:transparent;color:var(--muted);font:13px/1.5 ui-monospace,monospace;margin:0}
+  button.warn{color:var(--danger);border-color:#e8c4c4}
+  pre{white-space:pre-wrap;word-break:break-all;color:var(--muted);font:12px/1.5 ui-monospace,monospace;margin:0}
   .tag{font-size:12px;color:var(--muted)}
-  .items{max-height:240px;overflow:auto}
+  .items{max-height:260px;overflow:auto}
   .item{padding:6px 0;border-bottom:1px dashed var(--line);font:13px/1.4 ui-monospace,monospace}
-  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:.2s;pointer-events:none;font-size:13px}
-  .toast.on{opacity:.92}
+  .bar{position:sticky;top:0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px;color:var(--muted);margin-bottom:10px}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:.2s;pointer-events:none;font-size:13px;max-width:86%;text-align:center}
+  .toast.on{opacity:.94}
+  .overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:24px}
+  .overlay.on{display:flex}
+  .dialog{background:var(--card);border-radius:14px;padding:16px;max-width:520px;width:100%}
+  .dialog p{margin:0 0 12px;font-size:14px}
+  .dialog .btns{grid-template-columns:1fr 1fr}
 </style>
 </head>
 <body>
+
+<div class="bar" id="bridgeBar">初始化…</div>
 
 <div class="card">
   <h1>StubGuard</h1>
@@ -37,7 +44,7 @@
 </div>
 
 <div class="card">
-  <h2>运行状态</h2>
+  <h2>运行状态 <span class="tag" id="stamp"></span></h2>
   <div class="row"><span class="k">模式</span><span class="v" id="mode">-</span></div>
   <div class="row"><span class="k">轮次</span><span class="v" id="rounds">-</span></div>
   <div class="row"><span class="k">稳定时长</span><span class="v" id="stable">-</span></div>
@@ -52,150 +59,246 @@
   <h2>操作</h2>
   <div class="btns">
     <button onclick="runRound()">跑一轮</button>
+    <button onclick="load(true)">刷新</button>
     <button onclick="setMode('observe')">设为 observe</button>
-    <button onclick="setMode('armed')">设为 armed</button>
     <button onclick="setMode('manual')">设为 manual</button>
-    <button class="danger" onclick="cleanNow()">立即清理候选</button>
-    <button onclick="load()">刷新</button>
+    <button onclick="setMode('armed')">设为 armed</button>
+    <button class="warn" onclick="askClean()">立即清理候选</button>
   </div>
-  <div class="tag" style="margin-top:10px">observe = 只记录并计时；manual = 只记录、只允许手动清理；armed = 达到门槛后自动清理；off = 停用</div>
+  <div class="tag" style="margin-top:10px">observe=只记录并计时；manual=只记录+手动清理；armed=达标后自动清理</div>
 </div>
 
 <div class="card">
   <h2>候选（最近一轮）</h2>
-  <div class="items" id="candList"><div class="tag">加载中…</div></div>
+  <div class="items" id="candList"><div class="tag">—</div></div>
 </div>
 
 <div class="card">
   <h2>最近轮次</h2>
-  <pre id="lastRounds">加载中…</pre>
+  <pre id="lastRounds">—</pre>
 </div>
 
 <div class="card">
   <h2>摘要与同步</h2>
-  <div class="row"><span class="k">脱敏摘要</span><span class="v">/data/adb/stubguard/summary.json</span></div>
-  <div class="btns" style="margin-top:10px">
+  <div class="btns">
     <button onclick="toggleConsent()">切换同意上传</button>
     <button onclick="toggleSync()">切换同步开关</button>
     <button onclick="showSummary()">查看摘要</button>
     <button onclick="syncNow()">立即同步</button>
   </div>
+  <pre id="summaryBox" style="margin-top:10px"></pre>
+</div>
+
+<div class="card">
+  <h2>调试输出（原始）</h2>
+  <pre id="raw">—</pre>
 </div>
 
 <div class="toast" id="toast"></div>
 
+<div class="overlay" id="overlay">
+  <div class="dialog">
+    <p id="dlgText"></p>
+    <div class="btns">
+      <button onclick="closeDlg(false)">取消</button>
+      <button class="warn" onclick="closeDlg(true)">继续</button>
+    </div>
+  </div>
+</div>
+
 <script>
-const MOD = '/data/adb/modules/stubguard';
+window.onerror = function(m, s, l){ try{ document.getElementById('bridgeBar').textContent = 'JS错误 L' + l + ': ' + m; }catch(e){} };
+
+var MOD = '/data/adb/modules/stubguard';
+var SEQ = 0;
+var BRIDGE = 'unknown';
 
 function toast(msg){
-  const t = document.getElementById('toast');
+  var t = document.getElementById('toast');
   t.textContent = msg; t.classList.add('on');
-  clearTimeout(window.__tt); window.__tt = setTimeout(()=>t.classList.remove('on'), 2200);
+  clearTimeout(window.__tt); window.__tt = setTimeout(function(){ t.classList.remove('on'); }, 2600);
+  try{ if(window.ksu && ksu.toast) ksu.toast(String(msg)); }catch(e){}
 }
 
-/* KernelSU WebUI bridge: 兼容 exec(cmd, cb) / exec(cmd, opts, cb) / Promise */
-function sh(cmd){
-  return new Promise(resolve => {
-    const done = (errno, stdout, stderr) => resolve({ errno, stdout: stdout || '', stderr: stderr || '' });
+function setBar(txt){ document.getElementById('bridgeBar').textContent = txt; }
+function showRaw(text){ document.getElementById('raw').textContent = text || '（空）'; }
+
+/* KernelSU WebUI: exec(command, optionsJSON, callbackFuncName) */
+function callExec(cmd){
+  return new Promise(function(resolve){
+    var host = (window.ksu && typeof ksu.exec === 'function') ? ksu
+             : (window.ksuApp && typeof ksuApp.exec === 'function') ? ksuApp : null;
+    if(!host){ resolve({ errno:-1, stdout:'', stderr:'no ksu bridge' }); return; }
+
+    var name = '__sgCb' + (++SEQ);
+    var done = false;
+    window[name] = function(errno, stdout, stderr){
+      if(done) return; done = true;
+      delete window[name];
+      resolve({ errno: Number(errno), stdout: stdout || '', stderr: stderr || '' });
+    };
+
     try{
-      if(!window.ksu || typeof ksu.exec !== 'function'){ resolve({ errno:-1, stdout:'', stderr:'no ksu bridge' }); return; }
-      if(ksu.exec.length <= 2){ try{ ksu.exec(cmd, done); return; }catch(e){} }
-      try{ ksu.exec(cmd, {}, done); return; }catch(e){}
-      const p = ksu.exec(cmd);
-      if(p && typeof p.then === 'function'){
-        p.then(r => resolve({ errno:0, stdout: String(r || ''), stderr:'' })).catch(e => resolve({ errno:-1, stdout:'', stderr:String(e) }));
-        return;
-      }
-      resolve({ errno:-1, stdout:'', stderr:'unsupported exec signature' });
-    }catch(e){ resolve({ errno:-1, stdout:'', stderr:String(e) }); }
+      host.exec(cmd, JSON.stringify({ cwd: '/' }), name);
+    }catch(e1){
+      try{ host.exec(cmd, name); }
+      catch(e2){ if(!done){ done = true; delete window[name]; resolve({ errno:-1, stdout:'', stderr:'exec failed: ' + e2 }); } }
+    }
+
+    setTimeout(function(){
+      if(!done){ done = true; delete window[name]; resolve({ errno:-1, stdout:'', stderr:'exec timeout' }); }
+    }, 8000);
+  });
+}
+
+function sh(cmd){
+  return callExec(cmd).then(function(r){
+    if(r.errno === 0 && (r.stdout || '').length){ BRIDGE = 'ok'; }
+    else if(r.errno !== 0){ BRIDGE = 'fail: ' + (r.stderr || 'errno ' + r.errno); }
+    setBar('桥接 ' + BRIDGE);
+    return r;
   });
 }
 
 function kv(text){
-  const out = {};
-  text.split('\n').forEach(l => { const i = l.indexOf('='); if(i > 0) out[l.slice(0,i)] = l.slice(i+1); });
+  var out = {};
+  (text || '').split('\n').forEach(function(l){
+    var i = l.indexOf('=');
+    if(i > 0) out[l.slice(0, i).trim()] = l.slice(i + 1).trim();
+  });
   return out;
 }
 
-async function load(){
-  const r = await sh('sh ' + MOD + '/scripts/guard.sh --status');
-  const text = r.stdout || r.stderr || '';
-  const s = kv(text);
+function load(force){
+  document.getElementById('stamp').textContent = force ? '刷新中…' : '';
+  return sh('sh ' + MOD + '/scripts/guard.sh --status').then(function(r){
+    document.getElementById('stamp').textContent = '';
+    var text = r.stdout || '';
+    if(!text){
+      showRaw('[无输出] errno=' + r.errno + ' stderr=' + (r.stderr || ''));
+      toast('状态命令没有回数据，见下方调试输出');
+      return;
+    }
+    showRaw(text);
+    var s = kv(text);
 
-  document.getElementById('mode').textContent = s.mode || '-';
-  document.getElementById('rounds').textContent = s.rounds || '-';
-  const stable = Number(s.stable_s || 0);
-  document.getElementById('stable').textContent = stable ? (Math.floor(stable/60) + ' 分 ' + (stable%60) + ' 秒') : '-';
-  const autoMin = Number(s.auto_after_min || 0);
-  document.getElementById('auto').textContent = autoMin ? (autoMin + ' 分钟') : '-';
-  document.getElementById('interval').textContent = (s.interval_min || '-') + ' 分钟';
-  document.getElementById('cand').textContent = s.candidates || '0';
-  const c = s.upload_consent === '1', e = s.sync_enabled === '1';
-  document.getElementById('consent').textContent = (c ? '已同意' : '未同意') + ' / ' + (e ? '同步开' : '同步关');
-  document.getElementById('fp').textContent = s.device_fp || '-';
+    document.getElementById('mode').textContent = s.mode || '-';
+    document.getElementById('rounds').textContent = s.rounds || '-';
+    var stable = Number(s.stable_s || 0);
+    document.getElementById('stable').textContent = stable ? (Math.floor(stable / 60) + ' 分 ' + (stable % 60) + ' 秒') : '-';
+    document.getElementById('auto').textContent = s.auto_after_min ? (s.auto_after_min + ' 分钟') : '-';
+    document.getElementById('interval').textContent = (s.interval_min || '-') + ' 分钟';
+    document.getElementById('cand').textContent = s.candidates || '0';
+    document.getElementById('consent').textContent =
+      (s.upload_consent === '1' ? '已同意' : '未同意') + ' / ' + (s.sync_enabled === '1' ? '同步开' : '同步关');
+    document.getElementById('fp').textContent = s.device_fp || '-';
 
-  const listBox = document.getElementById('candList');
-  const cand = (text.split('--- candidates ---')[1] || '').split('--- last rounds ---')[0].trim();
-  listBox.innerHTML = cand ? cand.split('\n').filter(Boolean).map(x => '<div class="item">' + x.replace(':',' → ') + '</div>').join('')
-                           : '<div class="tag">当前无候选（干净）</div>';
+    var cand = (text.split('--- candidates ---')[1] || '').split('--- last rounds ---')[0].trim();
+    document.getElementById('candList').innerHTML = cand
+      ? cand.split('\n').filter(Boolean).map(function(x){ return '<div class="item">' + x.replace(':', ' → ') + '</div>'; }).join('')
+      : '<div class="tag">当前无候选（干净）</div>';
 
-  const rounds = (text.split('--- last rounds ---')[1] || '').trim();
-  document.getElementById('lastRounds').textContent = rounds || '暂无记录';
+    document.getElementById('lastRounds').textContent = (text.split('--- last rounds ---')[1] || '').trim() || '暂无记录';
 
-  const mode = document.getElementById('mode');
-  const colors = { observe:'#3d4b6b', armed:'#2e7d32', manual:'#b26a00', off:'#6b7280' };
-  mode.style.color = colors[s.mode] || 'inherit';
-  mode.style.fontWeight = '700';
+    var modeEl = document.getElementById('mode');
+    var colors = { observe:'#3d4b6b', armed:'#2e7d32', manual:'#b26a00', off:'#6b7280' };
+    modeEl.style.color = colors[s.mode] || 'inherit';
+    modeEl.style.fontWeight = '700';
+  });
 }
 
-async function runRound(){
-  toast('正在跑一轮…');
-  const r = await sh('sh ' + MOD + '/scripts/guard.sh --once');
-  toast(r.stdout ? r.stdout.trim().split('\n').pop() : '完成');
-  await load();
+function runRound(){
+  toast('执行中，通常 1–3 秒…');
+  return sh('sh ' + MOD + '/scripts/guard.sh --once').then(function(r){
+    var line = (r.stdout || r.stderr || '').trim();
+    toast(line ? line.split('\n').pop() : '无输出');
+    return load();
+  });
 }
 
-async function setMode(m){
-  const r = await sh('sh ' + MOD + '/scripts/guard.sh --set-mode ' + m);
-  toast((r.stdout || r.stderr || '').trim());
-  await load();
+function setMode(m){
+  return sh('sh ' + MOD + '/scripts/guard.sh --set-mode ' + m).then(function(){
+    toast('模式已切换为 ' + m);
+    return load();
+  });
 }
 
-async function cleanNow(){
-  if(!confirm('将删除当前候选里的空目录（仅空目录），继续？')) return;
-  const r = await sh('sh ' + MOD + '/scripts/guard.sh --clean-now');
-  toast((r.stdout || r.stderr || '').trim());
-  await load();
+var dlgCb = null;
+function ask(msg, cb){
+  dlgCb = cb;
+  document.getElementById('dlgText').textContent = msg;
+  document.getElementById('overlay').classList.add('on');
+}
+function closeDlg(ok){
+  document.getElementById('overlay').classList.remove('on');
+  var cb = dlgCb; dlgCb = null;
+  if(ok && cb) cb();
 }
 
-async function toggleConsent(){
-  const s = kv((await sh('sh ' + MOD + '/scripts/guard.sh --status')).stdout);
-  const next = s.upload_consent === '1' ? '0' : '1';
-  if(next === '1' && !confirm('同意把脱敏摘要（仅设备指纹哈希、模式、计数、包名，不含序列号/账户）用于对比记录？')) return;
-  await sh('sh ' + MOD + '/scripts/guard.sh --set upload_consent ' + next);
-  toast(next === '1' ? '已同意（仍需同步开关 + token 才会推送）' : '已关闭同意');
-  await load();
+function askClean(){
+  ask('将删除当前候选里的空目录（只删空目录，有内容一律跳过）。继续？', function(){
+    sh('sh ' + MOD + '/scripts/guard.sh --clean-now').then(function(r){
+      toast((r.stdout || r.stderr || '').trim().split('\n').pop() || '已执行');
+      return load();
+    });
+  });
 }
 
-async function toggleSync(){
-  const s = kv((await sh('sh ' + MOD + '/scripts/guard.sh --status')).stdout);
-  const next = s.sync_enabled === '1' ? '0' : '1';
-  await sh('sh ' + MOD + '/scripts/guard.sh --set sync_enabled ' + next);
-  toast(next === '1' ? '同步开关已开' : '同步开关已关');
-  await load();
+function toggleConsent(){
+  sh('sh ' + MOD + '/scripts/guard.sh --status').then(function(r){
+    var s = kv(r.stdout || '');
+    var next = (s.upload_consent === '1') ? '0' : '1';
+    var apply = function(){
+      sh('sh ' + MOD + '/scripts/guard.sh --set upload_consent ' + next).then(function(){
+        toast(next === '1' ? '已同意（还需同步开关与 token）' : '已关闭同意');
+        return load();
+      });
+    };
+    if(next === '1') ask('同意把脱敏摘要（仅设备指纹哈希、模式、计数、包名）用于对比记录？', apply);
+    else apply();
+  });
 }
 
-async function showSummary(){
-  const r = await sh('cat /data/adb/stubguard/summary.json');
-  alert(r.stdout || r.stderr || '暂无摘要');
+function toggleSync(){
+  sh('sh ' + MOD + '/scripts/guard.sh --status').then(function(r){
+    var s = kv(r.stdout || '');
+    var next = (s.sync_enabled === '1') ? '0' : '1';
+    sh('sh ' + MOD + '/scripts/guard.sh --set sync_enabled ' + next).then(function(){
+      toast('同步开关 → ' + (next === '1' ? '开' : '关'));
+      return load();
+    });
+  });
 }
 
-async function syncNow(){
-  const r = await sh('sh ' + MOD + '/scripts/sync.sh');
-  toast((r.stdout || r.stderr || '').trim());
+function showSummary(){
+  sh('cat /data/adb/stubguard/summary.json 2>/dev/null || echo 暂无摘要').then(function(r){
+    document.getElementById('summaryBox').textContent = r.stdout || (r.stderr ? '[stderr] ' + r.stderr : '暂无摘要');
+  });
 }
 
-load();
+function syncNow(){
+  sh('sh ' + MOD + '/scripts/sync.sh').then(function(r){
+    toast((r.stdout || r.stderr || '').trim().split('\n').pop() || '已触发');
+  });
+}
+
+(function boot(){
+  if(!(window.ksu && typeof ksu.exec === 'function') && !(window.ksuApp && typeof ksuApp.exec === 'function')){
+    setBar('桥接 不可用：window.ksu / ksuApp 都不存在');
+    showRaw('window.ksu=' + typeof window.ksu + '  window.ksuApp=' + typeof window.ksuApp);
+    return;
+  }
+  setBar('桥接 检测中…');
+  sh('id').then(function(r){
+    if(r.errno !== 0){
+      var diag = 'id 失败: ' + (r.stderr || '');
+      try{ diag += '\n可枚举成员: ' + JSON.stringify(Object.keys(window.ksu || {})); }catch(e){}
+      showRaw(diag);
+      return;
+    }
+    return load();
+  });
+})();
 </script>
 </body>
 </html>
