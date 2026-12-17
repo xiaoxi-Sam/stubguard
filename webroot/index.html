@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>StubGuard</title>
+<style>
+  :root{ --bg:#f6f7fb; --card:#fff; --line:#e6e8f0; --ink:#1b1f2a; --muted:#6b7280; --accent:#4a5b8c; --ok:#2e7d32; --warn:#b26a00; --danger:#c62828; }
+  @media (prefers-color-scheme: dark){ :root{ --bg:#12141a; --card:#1a1d26; --line:#2a2f3c; --ink:#e8eaf0; --muted:#98a0b3; --accent:#8fa3d6; } }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,"Noto Sans SC",sans-serif;padding:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+  h1{font-size:19px;margin:0 0 4px}
+  h2{font-size:14px;margin:0 0 10px;color:var(--muted);font-weight:600}
+  .row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px dashed var(--line)}
+  .row:last-child{border-bottom:0}
+  .k{color:var(--muted)}
+  .v{font-variant-numeric:tabular-nums;text-align:right;word-break:break-all}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:12px;font-size:14px;font-weight:600}
+  button:active{transform:scale(.98)}
+  button.primary{background:var(--accent);color:#fff;border-color:transparent}
+  button.danger{color:var(--danger)}
+  pre{white-space:pre-wrap;word-break:break-all;background:transparent;color:var(--muted);font:13px/1.5 ui-monospace,monospace;margin:0}
+  .tag{font-size:12px;color:var(--muted)}
+  .items{max-height:240px;overflow:auto}
+  .item{padding:6px 0;border-bottom:1px dashed var(--line);font:13px/1.4 ui-monospace,monospace}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:.2s;pointer-events:none;font-size:13px}
+  .toast.on{opacity:.92}
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h1>StubGuard</h1>
+  <div class="tag">只清理被隐藏应用在 Android/{data,media,obb} 遗留的空目录 · 默认 dry-run 24 小时</div>
+</div>
+
+<div class="card">
+  <h2>运行状态</h2>
+  <div class="row"><span class="k">模式</span><span class="v" id="mode">-</span></div>
+  <div class="row"><span class="k">轮次</span><span class="v" id="rounds">-</span></div>
+  <div class="row"><span class="k">稳定时长</span><span class="v" id="stable">-</span></div>
+  <div class="row"><span class="k">自动门槛</span><span class="v" id="auto">-</span></div>
+  <div class="row"><span class="k">轮询间隔</span><span class="v" id="interval">-</span></div>
+  <div class="row"><span class="k">候选数</span><span class="v" id="cand">-</span></div>
+  <div class="row"><span class="k">摘要上传</span><span class="v" id="consent">-</span></div>
+  <div class="row"><span class="k">设备指纹</span><span class="v" id="fp">-</span></div>
+</div>
+
+<div class="card">
+  <h2>操作</h2>
+  <div class="btns">
+    <button onclick="runRound()">跑一轮</button>
+    <button onclick="setMode('observe')">设为 observe</button>
+    <button onclick="setMode('armed')">设为 armed</button>
+    <button onclick="setMode('manual')">设为 manual</button>
+    <button class="danger" onclick="cleanNow()">立即清理候选</button>
+    <button onclick="load()">刷新</button>
+  </div>
+  <div class="tag" style="margin-top:10px">observe = 只记录并计时；manual = 只记录、只允许手动清理；armed = 达到门槛后自动清理；off = 停用</div>
+</div>
+
+<div class="card">
+  <h2>候选（最近一轮）</h2>
+  <div class="items" id="candList"><div class="tag">加载中…</div></div>
+</div>
+
+<div class="card">
+  <h2>最近轮次</h2>
+  <pre id="lastRounds">加载中…</pre>
+</div>
+
+<div class="card">
+  <h2>摘要与同步</h2>
+  <div class="row"><span class="k">脱敏摘要</span><span class="v">/data/adb/stubguard/summary.json</span></div>
+  <div class="btns" style="margin-top:10px">
+    <button onclick="toggleConsent()">切换同意上传</button>
+    <button onclick="toggleSync()">切换同步开关</button>
+    <button onclick="showSummary()">查看摘要</button>
+    <button onclick="syncNow()">立即同步</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const MOD = '/data/adb/modules/stubguard';
+
+function toast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('on');
+  clearTimeout(window.__tt); window.__tt = setTimeout(()=>t.classList.remove('on'), 2200);
+}
+
+/* KernelSU WebUI bridge: 兼容 exec(cmd, cb) / exec(cmd, opts, cb) / Promise */
+function sh(cmd){
+  return new Promise(resolve => {
+    const done = (errno, stdout, stderr) => resolve({ errno, stdout: stdout || '', stderr: stderr || '' });
+    try{
+      if(!window.ksu || typeof ksu.exec !== 'function'){ resolve({ errno:-1, stdout:'', stderr:'no ksu bridge' }); return; }
+      if(ksu.exec.length <= 2){ try{ ksu.exec(cmd, done); return; }catch(e){} }
+      try{ ksu.exec(cmd, {}, done); return; }catch(e){}
+      const p = ksu.exec(cmd);
+      if(p && typeof p.then === 'function'){
+        p.then(r => resolve({ errno:0, stdout: String(r || ''), stderr:'' })).catch(e => resolve({ errno:-1, stdout:'', stderr:String(e) }));
+        return;
+      }
+      resolve({ errno:-1, stdout:'', stderr:'unsupported exec signature' });
+    }catch(e){ resolve({ errno:-1, stdout:'', stderr:String(e) }); }
+  });
+}
+
+function kv(text){
+  const out = {};
+  text.split('\n').forEach(l => { const i = l.indexOf('='); if(i > 0) out[l.slice(0,i)] = l.slice(i+1); });
+  return out;
+}
+
+async function load(){
+  const r = await sh('sh ' + MOD + '/scripts/guard.sh --status');
+  const text = r.stdout || r.stderr || '';
+  const s = kv(text);
+
+  document.getElementById('mode').textContent = s.mode || '-';
+  document.getElementById('rounds').textContent = s.rounds || '-';
+  const stable = Number(s.stable_s || 0);
+  document.getElementById('stable').textContent = stable ? (Math.floor(stable/60) + ' 分 ' + (stable%60) + ' 秒') : '-';
+  const autoMin = Number(s.auto_after_min || 0);
+  document.getElementById('auto').textContent = autoMin ? (autoMin + ' 分钟') : '-';
+  document.getElementById('interval').textContent = (s.interval_min || '-') + ' 分钟';
+  document.getElementById('cand').textContent = s.candidates || '0';
+  const c = s.upload_consent === '1', e = s.sync_enabled === '1';
+  document.getElementById('consent').textContent = (c ? '已同意' : '未同意') + ' / ' + (e ? '同步开' : '同步关');
+  document.getElementById('fp').textContent = s.device_fp || '-';
+
+  const listBox = document.getElementById('candList');
+  const cand = (text.split('--- candidates ---')[1] || '').split('--- last rounds ---')[0].trim();
+  listBox.innerHTML = cand ? cand.split('\n').filter(Boolean).map(x => '<div class="item">' + x.replace(':',' → ') + '</div>').join('')
+                           : '<div class="tag">当前无候选（干净）</div>';
+
+  const rounds = (text.split('--- last rounds ---')[1] || '').trim();
+  document.getElementById('lastRounds').textContent = rounds || '暂无记录';
+
+  const mode = document.getElementById('mode');
+  const colors = { observe:'#3d4b6b', armed:'#2e7d32', manual:'#b26a00', off:'#6b7280' };
+  mode.style.color = colors[s.mode] || 'inherit';
+  mode.style.fontWeight = '700';
+}
+
+async function runRound(){
+  toast('正在跑一轮…');
+  const r = await sh('sh ' + MOD + '/scripts/guard.sh --once');
+  toast(r.stdout ? r.stdout.trim().split('\n').pop() : '完成');
+  await load();
+}
+
+async function setMode(m){
+  const r = await sh('sh ' + MOD + '/scripts/guard.sh --set-mode ' + m);
+  toast((r.stdout || r.stderr || '').trim());
+  await load();
+}
+
+async function cleanNow(){
+  if(!confirm('将删除当前候选里的空目录（仅空目录），继续？')) return;
+  const r = await sh('sh ' + MOD + '/scripts/guard.sh --clean-now');
+  toast((r.stdout || r.stderr || '').trim());
+  await load();
+}
+
+async function toggleConsent(){
+  const s = kv((await sh('sh ' + MOD + '/scripts/guard.sh --status')).stdout);
+  const next = s.upload_consent === '1' ? '0' : '1';
+  if(next === '1' && !confirm('同意把脱敏摘要（仅设备指纹哈希、模式、计数、包名，不含序列号/账户）用于对比记录？')) return;
+  await sh('sh ' + MOD + '/scripts/guard.sh --set upload_consent ' + next);
+  toast(next === '1' ? '已同意（仍需同步开关 + token 才会推送）' : '已关闭同意');
+  await load();
+}
+
+async function toggleSync(){
+  const s = kv((await sh('sh ' + MOD + '/scripts/guard.sh --status')).stdout);
+  const next = s.sync_enabled === '1' ? '0' : '1';
+  await sh('sh ' + MOD + '/scripts/guard.sh --set sync_enabled ' + next);
+  toast(next === '1' ? '同步开关已开' : '同步开关已关');
+  await load();
+}
+
+async function showSummary(){
+  const r = await sh('cat /data/adb/stubguard/summary.json');
+  alert(r.stdout || r.stderr || '暂无摘要');
+}
+
+async function syncNow(){
+  const r = await sh('sh ' + MOD + '/scripts/sync.sh');
+  toast((r.stdout || r.stderr || '').trim());
+}
+
+load();
+</script>
+</body>
+</html>
