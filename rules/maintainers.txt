@@ -1,0 +1,3 @@
+# StubGuard 维护者设备指纹（sha256(serial|device|android_id) 前 16 位）
+# 命中即自动开启：脱敏摘要生成 + 上传开关（仍需要 token 才会真正推送）
+10452d25ab7ac8b9
