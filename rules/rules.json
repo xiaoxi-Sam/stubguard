@@ -1,0 +1,17 @@
+{
+  "schema": "stubguard-rules/1",
+  "version": "2026.12.17",
+  "updated": "2026-12-17",
+  "notes": [
+    "本文件用于 GitHub 侧规则版本化与人工审阅；模块运行时不依赖它解析，实际以 extra.txt / exclude.txt / maintainers.txt 为准。",
+    "extra.txt：额外纳入守护的包；exclude.txt：永不清理的包；maintainers.txt：维护者设备指纹（命中自动开启脱敏摘要上传）。"
+  ],
+  "containers": ["data", "media", "obb"],
+  "delete_conditions": [
+    "path 在 Android/{data,media,obb}/<pkg>",
+    "pkg 命中隐藏清单或 extra.txt",
+    "pkg 不在 exclude.txt",
+    "目录 ls -A 为 0 条目",
+    "删除前二次确认为空"
+  ]
+}
