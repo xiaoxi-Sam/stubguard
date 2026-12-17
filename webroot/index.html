@@ -32,6 +32,8 @@
   .dialog{background:var(--card);border-radius:14px;padding:16px;max-width:520px;width:100%}
   .dialog p{margin:0 0 12px;font-size:14px}
   .dialog .btns{grid-template-columns:1fr 1fr}
+  input{width:100%;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:11px;font:13px/1.4 ui-monospace,monospace}
+  input:focus{outline:none;border-color:var(--accent)}
 </style>
 </head>
 <body>
@@ -88,10 +90,26 @@
     <button id="smPush" onclick="setSync('push')">自动直推</button>
   </div>
   <div class="tag" style="margin:10px 0">
-    本地＝只存档，不外发；导出分享＝生成一个 JSON 文件你自己分享，不需要 GitHub 账号；自动直推＝推送到维护者仓库，需要令牌。
+    本地＝只存档，不外发；导出分享＝生成一个 JSON 摘要文件你自己分享，不需要 GitHub 账号；自动直推＝推送到维护者仓库，需要令牌。
   </div>
-  <div class="btns">
-    <button onclick="genBundle()">生成上报包</button>
+  <div id="tokPanel" style="display:none;border-top:1px dashed var(--line);padding-top:10px;margin-bottom:2px">
+    <div class="tag" style="margin:0 0 6px">自动直推令牌（GitHub Personal Access Token）</div>
+    <input id="tokInput" type="password" placeholder="粘贴 GitHub 令牌（ghp_… / github_pat_…）" autocomplete="off" spellcheck="false">
+    <div class="btns" style="grid-template-columns:1fr 1fr;margin-top:8px">
+      <button onclick="saveToken()">保存令牌</button>
+      <button class="warn" onclick="askClearToken()">清除令牌</button>
+    </div>
+    <div class="tag" style="margin-top:8px">只写进 /data/adb/stubguard/token（600），不进摘要、不进日志。</div>
+    <div class="btns" style="margin-top:8px;grid-template-columns:1fr 1fr">
+      <button onclick="openTokenPage()">去 GitHub 申请令牌</button>
+      <button onclick="testPush()">测试直推</button>
+    </div>
+    <div class="btns" style="margin-top:8px">
+      <button onclick="hideTokPanel()">收起</button>
+    </div>
+  </div>
+  <div class="btns" style="margin-top:12px">
+    <button onclick="genBundle()">生成摘要文件</button>
     <button onclick="showSummary()">查看摘要</button>
     <button onclick="syncNow()">按当前方式执行</button>
   </div>
@@ -108,9 +126,10 @@
 <div class="overlay" id="overlay">
   <div class="dialog">
     <p id="dlgText"></p>
+    <input id="dlgInput" type="password" autocomplete="off" spellcheck="false" style="display:none;margin-bottom:12px">
     <div class="btns">
       <button onclick="closeDlg(false)">取消</button>
-      <button class="warn" onclick="closeDlg(true)">继续</button>
+      <button class="warn" id="dlgOk" onclick="closeDlg(true)">继续</button>
     </div>
   </div>
 </div>
@@ -202,6 +221,7 @@ function load(force){
     var smNames = { local:'本地（不外发）', export:'导出分享', push:'自动直推' };
     document.getElementById('syncMode').textContent = smNames[sm] || sm;
     document.getElementById('token').textContent = s.token_present === '1' ? '已配置' : '未配置（直推不可用）';
+    TOK_OK = s.token_present === '1' ? '1' : '0';
     highlightSync(sm);
     document.getElementById('fp').textContent = s.device_fp || '-';
 
@@ -236,15 +256,89 @@ function setMode(m){
 }
 
 var dlgCb = null;
-function ask(msg, cb){
+function ask(msg, cb, opts){
+  opts = opts || {};
   dlgCb = cb;
   document.getElementById('dlgText').textContent = msg;
+  var inp = document.getElementById('dlgInput');
+  var okBtn = document.getElementById('dlgOk');
+  if(opts.input){
+    inp.style.display = 'block';
+    inp.value = '';
+    inp.placeholder = opts.placeholder || '';
+    okBtn.textContent = opts.okText || '继续';
+  }else{
+    inp.style.display = 'none';
+    inp.value = '';
+    okBtn.textContent = opts.okText || '继续';
+  }
   document.getElementById('overlay').classList.add('on');
+  if(opts.input) setTimeout(function(){ try{ inp.focus(); }catch(e){} }, 120);
 }
 function closeDlg(ok){
   document.getElementById('overlay').classList.remove('on');
+  var inp = document.getElementById('dlgInput');
+  var val = (inp.style.display === 'none') ? null : inp.value.trim();
+  inp.value = '';
+  inp.style.display = 'none';
   var cb = dlgCb; dlgCb = null;
-  if(ok && cb) cb();
+  if(ok && cb) cb(val);
+}
+
+var TOK_OK = '0';
+
+function tokenOk(v){ return /^[A-Za-z0-9_\-]{20,255}$/.test(v || ''); }
+
+function writeToken(tok, cb){
+  var cmd = "printf '%s' '" + tok + "' > /data/adb/stubguard/token" +
+            " && chmod 600 /data/adb/stubguard/token" +
+            " && sh " + MOD + "/scripts/guard.sh --set sync_mode push" +
+            " && echo token-saved";
+  sh(cmd).then(function(r){
+    if(r.errno !== 0){
+      toast('令牌写入失败：' + (r.stderr || 'errno ' + r.errno));
+      return;
+    }
+    TOK_OK = '1';
+    toast('令牌已保存，上报方式 → 自动直推');
+    return load();
+  });
+}
+
+function saveToken(){
+  var v = document.getElementById('tokInput').value.trim();
+  if(!tokenOk(v)){ toast('令牌格式不对（应为 20 位以上的字母数字/下划线/连字符）'); return; }
+  document.getElementById('tokInput').value = '';
+  writeToken(v);
+}
+
+/* 令牌面板：选「自动直推」时在按钮下方就地展开，不再依赖弹窗 */
+function renderTokPanel(m){
+  var p = document.getElementById('tokPanel');
+  if(p) p.style.display = (m === 'push') ? 'block' : 'none';
+}
+function showTokPanel(){
+  renderTokPanel('push');
+  setTimeout(function(){ try{ document.getElementById('tokInput').focus(); }catch(e){} }, 120);
+}
+function hideTokPanel(){
+  var p = document.getElementById('tokPanel');
+  if(p) p.style.display = 'none';
+}
+function openTokenPage(){
+  var url = 'https://github.com/settings/tokens/new?scopes=repo&description=StubGuard';
+  toast('正在打开 GitHub 令牌页（勾 repo 权限即可）');
+  sh("am start -a android.intent.action.VIEW -d '" + url + "' >/dev/null 2>&1; echo opened");
+}
+
+function askClearToken(){
+  ask('清除令牌后无法自动直推，上报方式会退回「本地」。继续？', function(){
+    sh("rm -f /data/adb/stubguard/token && sh " + MOD + "/scripts/guard.sh --set sync_mode local && echo token-cleared").then(function(){
+      TOK_OK = '0';
+      toast('令牌已清除，上报方式 → 本地');
+      return load();
+    });
+  });
 }
 
 function askClean(){
@@ -274,6 +368,13 @@ var SM_CONFIRM = {
 };
 
 function setSync(m){
+  if(m === 'push' && TOK_OK !== '1'){
+    highlightSync('push');
+    showTokPanel();
+    toast('自动直推需要令牌：粘贴到下面的输入框，保存后即启用');
+    return;
+  }
+  renderTokPanel(TOK_OK === '1' && m === 'push' ? 'push' : 'hide');
   ask(SM_CONFIRM[m] || ('切换为 ' + m + '？'), function(){
     sh('sh ' + MOD + '/scripts/guard.sh --set sync_mode ' + m).then(function(){
       toast('上报方式 → ' + m);
@@ -293,6 +394,18 @@ function genBundle(){
 function showSummary(){
   sh('cat /data/adb/stubguard/summary.json 2>/dev/null || echo 暂无摘要').then(function(r){
     document.getElementById('summaryBox').textContent = r.stdout || (r.stderr ? '[stderr] ' + r.stderr : '暂无摘要');
+  });
+}
+
+function testPush(){
+  var box = document.getElementById('summaryBox');
+  toast('正在测试直推，可能需要几秒…');
+  box.textContent = '正在推送…';
+  sh('STUBGUARD_MODE=push sh ' + MOD + '/scripts/sync.sh 2>&1').then(function(r){
+    var out = ((r.stdout || '') + (r.stderr || '')).trim() || '无输出';
+    box.textContent = out;
+    toast(out.split('\n').pop());
+    return load();
   });
 }
 
