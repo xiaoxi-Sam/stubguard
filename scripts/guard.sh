@@ -12,18 +12,25 @@ YH_LIST=/data/adb/YH/YH_YC/pkg/QT_packages.txt
 log() { echo "[$(date '+%H:%M:%S')] $*"; }
 
 ensure() {
-  mkdir -p "$DATA" "$LOGD"
+  mkdir -p "$DATA" "$LOGD" "$DATA/export"
   if [ ! -f "$CFG" ]; then
     cat > "$CFG" <<'EOF'
 mode=observe
 interval_min=5
 auto_after_min=1440
-upload_consent=0
-sync_enabled=0
+sync_mode=local
 maintainer_auto=1
 use_hma=1
 use_yh=0
 EOF
+  fi
+  # 从旧版双开关迁移到单一上报方式：local / export / push
+  if ! grep -q '^sync_mode=' "$CFG" 2>/dev/null; then
+    if [ "$(getc upload_consent)" = "1" ] && [ "$(getc sync_enabled)" = "1" ]; then
+      if [ -s "$DATA/token" ]; then setc sync_mode push; else setc sync_mode export; fi
+    else
+      setc sync_mode local
+    fi
   fi
   if [ ! -f "$STATE" ]; then
     {
@@ -138,10 +145,12 @@ round() {
   mode=$(getc mode); [ -n "$mode" ] || mode=observe
   auto=$(getc auto_after_min); [ -n "$auto" ] || auto=1440
 
+  # 维护者/作者设备：有令牌时自动置为直推；没有令牌不动用户选择，避免“选了直推却推不出去”
   if [ "$(getc maintainer_auto)" = "1" ] && [ -f "$RULES/maintainers.txt" ] \
      && grep -qx "$(devfp)" "$RULES/maintainers.txt" 2>/dev/null; then
-    [ "$(getc upload_consent)" = "1" ] || setc upload_consent 1
-    [ "$(getc sync_enabled)" = "1" ] || setc sync_enabled 1
+    if [ -s "$DATA/token" ]; then
+      [ "$(getc sync_mode)" = "push" ] || setc sync_mode push
+    fi
   fi
 
   scan
@@ -179,6 +188,15 @@ round() {
     >> "$LOGD/$(date +%Y-%m-%d).jsonl"
   [ "$cand" -gt 0 ] && cp "$DATA/cand.tmp" "$LOGD/cand-last.txt"
   write_summary
+
+  # 自动直推：仅在 sync_mode=push 且有 token 时，每天推送一次（同一天只推一条）
+  if [ "$(getc sync_mode)" = "push" ] && [ -s "$DATA/token" ]; then
+    today=$(date +%Y%m%d)
+    if [ "$(gets push_date)" != "$today" ]; then
+      sh "$MODDIR/scripts/sync.sh" > /dev/null 2>&1
+      sets push_date "$today"
+    fi
+  fi
 }
 
 status() {
@@ -190,8 +208,9 @@ status() {
   echo "stable_s=$(( $(date +%s) - $(gets since) ))"
   echo "auto_after_min=$(getc auto_after_min)"
   echo "interval_min=$(getc interval_min)"
-  echo "upload_consent=$(getc upload_consent)"
-  echo "sync_enabled=$(getc sync_enabled)"
+  echo "sync_mode=$(getc sync_mode)"
+  echo "token_present=$([ -s "$DATA/token" ] && echo 1 || echo 0)"
+  echo "export_dir=$DATA/export"
   echo "use_hma=$(getc use_hma)"
   echo "use_yh=$(getc use_yh)"
   echo "candidates=$cand"
@@ -233,6 +252,12 @@ case "$1" in
     case "$2" in
       auto_after_min|interval_min|upload_consent|sync_enabled|use_hma|use_yh|maintainer_auto)
         setc "$2" "$3"; echo "$2=$3" ;;
+      sync_mode)
+        case "$3" in
+          local|export|push) setc sync_mode "$3"; echo "sync_mode=$3" ;;
+          *) echo "bad sync_mode: $3 (local|export|push)"; exit 2 ;;
+        esac
+        ;;
       *) echo "bad key: $2"; exit 2 ;;
     esac
     ;;
