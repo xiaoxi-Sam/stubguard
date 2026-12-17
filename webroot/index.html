@@ -51,7 +51,8 @@
   <div class="row"><span class="k">自动门槛</span><span class="v" id="auto">-</span></div>
   <div class="row"><span class="k">轮询间隔</span><span class="v" id="interval">-</span></div>
   <div class="row"><span class="k">候选数</span><span class="v" id="cand">-</span></div>
-  <div class="row"><span class="k">摘要上传</span><span class="v" id="consent">-</span></div>
+  <div class="row"><span class="k">上报方式</span><span class="v" id="syncMode">-</span></div>
+  <div class="row"><span class="k">上报令牌</span><span class="v" id="token">-</span></div>
   <div class="row"><span class="k">设备指纹</span><span class="v" id="fp">-</span></div>
 </div>
 
@@ -79,12 +80,20 @@
 </div>
 
 <div class="card">
-  <h2>摘要与同步</h2>
+  <h2>摘要上报</h2>
+  <div class="tag" style="margin-bottom:10px">摘要只含设备指纹哈希、模式、轮次和候选包名，不含序列号、账号、文件路径。</div>
+  <div class="btns" style="grid-template-columns:1fr 1fr 1fr">
+    <button id="smLocal" onclick="setSync('local')">本地</button>
+    <button id="smExport" onclick="setSync('export')">导出分享</button>
+    <button id="smPush" onclick="setSync('push')">自动直推</button>
+  </div>
+  <div class="tag" style="margin:10px 0">
+    本地＝只存档，不外发；导出分享＝生成一个 JSON 文件你自己分享，不需要 GitHub 账号；自动直推＝推送到维护者仓库，需要令牌。
+  </div>
   <div class="btns">
-    <button onclick="toggleConsent()">切换同意上传</button>
-    <button onclick="toggleSync()">切换同步开关</button>
+    <button onclick="genBundle()">生成上报包</button>
     <button onclick="showSummary()">查看摘要</button>
-    <button onclick="syncNow()">立即同步</button>
+    <button onclick="syncNow()">按当前方式执行</button>
   </div>
   <pre id="summaryBox" style="margin-top:10px"></pre>
 </div>
@@ -189,8 +198,11 @@ function load(force){
     document.getElementById('auto').textContent = s.auto_after_min ? (s.auto_after_min + ' 分钟') : '-';
     document.getElementById('interval').textContent = (s.interval_min || '-') + ' 分钟';
     document.getElementById('cand').textContent = s.candidates || '0';
-    document.getElementById('consent').textContent =
-      (s.upload_consent === '1' ? '已同意' : '未同意') + ' / ' + (s.sync_enabled === '1' ? '同步开' : '同步关');
+    var sm = s.sync_mode || 'local';
+    var smNames = { local:'本地（不外发）', export:'导出分享', push:'自动直推' };
+    document.getElementById('syncMode').textContent = smNames[sm] || sm;
+    document.getElementById('token').textContent = s.token_present === '1' ? '已配置' : '未配置（直推不可用）';
+    highlightSync(sm);
     document.getElementById('fp').textContent = s.device_fp || '-';
 
     var cand = (text.split('--- candidates ---')[1] || '').split('--- last rounds ---')[0].trim();
@@ -244,29 +256,37 @@ function askClean(){
   });
 }
 
-function toggleConsent(){
-  sh('sh ' + MOD + '/scripts/guard.sh --status').then(function(r){
-    var s = kv(r.stdout || '');
-    var next = (s.upload_consent === '1') ? '0' : '1';
-    var apply = function(){
-      sh('sh ' + MOD + '/scripts/guard.sh --set upload_consent ' + next).then(function(){
-        toast(next === '1' ? '已同意（还需同步开关与 token）' : '已关闭同意');
-        return load();
-      });
-    };
-    if(next === '1') ask('同意把脱敏摘要（仅设备指纹哈希、模式、计数、包名）用于对比记录？', apply);
-    else apply();
+function highlightSync(m){
+  var map = { local:'smLocal', export:'smExport', push:'smPush' };
+  ['smLocal','smExport','smPush'].forEach(function(id){
+    var el = document.getElementById(id);
+    if(!el) return;
+    var on = (map[m] === id);
+    el.style.borderColor = on ? '#4a5b8c' : '';
+    el.style.background = on ? 'rgba(74,91,140,.12)' : '';
   });
 }
 
-function toggleSync(){
-  sh('sh ' + MOD + '/scripts/guard.sh --status').then(function(r){
-    var s = kv(r.stdout || '');
-    var next = (s.sync_enabled === '1') ? '0' : '1';
-    sh('sh ' + MOD + '/scripts/guard.sh --set sync_enabled ' + next).then(function(){
-      toast('同步开关 → ' + (next === '1' ? '开' : '关'));
+var SM_CONFIRM = {
+  local: '切换为「本地」：摘要只留在设备上，不对外发送。',
+  export: '切换为「导出分享」：摘要会生成 JSON 文件到 Download 目录，由你自己决定发给谁（不需要 GitHub 账号）。',
+  push: '切换为「自动直推」：每天最多自动推送一条脱敏摘要到维护者仓库，需要令牌。'
+};
+
+function setSync(m){
+  ask(SM_CONFIRM[m] || ('切换为 ' + m + '？'), function(){
+    sh('sh ' + MOD + '/scripts/guard.sh --set sync_mode ' + m).then(function(){
+      toast('上报方式 → ' + m);
       return load();
     });
+  });
+}
+
+function genBundle(){
+  sh('STUBGUARD_MODE=export sh ' + MOD + '/scripts/sync.sh').then(function(r){
+    var out = (r.stdout || r.stderr || '').trim();
+    document.getElementById('summaryBox').textContent = out;
+    toast(out.split('\n').pop() || '已生成');
   });
 }
 
