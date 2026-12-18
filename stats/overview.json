@@ -1,7 +1,7 @@
 {
-  "updated_at": "2026-12-18T02:27:31.716Z",
+  "updated_at": "2026-12-18T02:28:08.002Z",
   "total_devices": 1,
   "total_records": 1,
   "last_record_at": "2026-12-18T01:54:54.446Z",
-  "min_devices_per_bucket": 1
+  "min_devices_per_bucket": 10
 }
